@@ -30,8 +30,16 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# Keep local configuration out of the public branch
+.env
+.env.*
 .env*.local
+!.env.example
+
+# Local Git backups and phone recordings
+*.bundle
+Screen_Recording_*.mp4
+BOX OPENING ANIMATION.mp4
 
 # typescript
 *.tsbuildinfo
