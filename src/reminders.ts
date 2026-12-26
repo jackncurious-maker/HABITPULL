@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { Linking, Platform } from 'react-native';
 import { reminderDates, type Quest } from './quests';
 
-export type ReminderStatus = 'ok' | 'blocked' | 'approximate' | 'failed';
+export type ReminderStatus = 'ok' | 'blocked' | 'approximate' | 'limited' | 'failed';
 const channelId = 'quest-reminders';
 const prefix = 'habit-pull-quest-';
 const android = Platform.OS === 'android';
@@ -28,7 +28,7 @@ async function makeRequests(quest: Quest, now: Date, lookahead: number) {
     const trigger = quest.frequency === 'daily'
       ? { ...time, type: Notifications.SchedulableTriggerInputTypes.DAILY as const }
       : { ...time, type: Notifications.SchedulableTriggerInputTypes.WEEKLY as const, weekday: first.getDay() + 1 };
-    const next = await Notifications.getNextTriggerDateAsync(trigger);
+    const next = await Notifications.getNextTriggerDateAsync(trigger).catch(() => null);
     if (next === first.getTime()) {
       const identifier = baseId + [quest.frequency, quest.frequency === 'weekly' ? first.getDay() : 0,
         time.hour, time.minute].join('-');
@@ -42,8 +42,25 @@ async function makeRequests(quest: Quest, now: Date, lookahead: number) {
 }
 
 async function reconcile(quests: Quest[], settings: boolean): Promise<ReminderStatus> {
-  const now = new Date();
-  const active = quests.filter(q => reminderDates(q, now, 1).length > 0);
+  // Cancel stale reminders first, even if a permission prompt or new schedule fails.
+  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
+  const existing = new Set(scheduled.map(r => r.identifier).filter(id => id.startsWith(prefix)));
+  const current = (id: string) => quests.some(q => q.reminder_enabled &&
+    id.startsWith(prefix + q.id + '-' + q.revision + '-'));
+  for (const id of existing) {
+    if (!current(id)) {
+      await Notifications.cancelScheduledNotificationAsync(id);
+      existing.delete(id);
+    }
+  }
+  const delivered = await Notifications.getPresentedNotificationsAsync().catch(() => []);
+  for (const { request } of delivered) {
+    if (request.identifier.startsWith(prefix) && !current(request.identifier)) {
+      await Notifications.dismissNotificationAsync(request.identifier);
+    }
+  }
+  const beforePrompt = new Date();
+  const active = quests.filter(q => reminderDates(q, beforePrompt, 1).length > 0);
   let status: ReminderStatus = 'ok';
   const requests: (Notifications.NotificationRequestInput & { identifier: string })[] = [];
   if (active.length) {
@@ -59,26 +76,24 @@ async function reconcile(quests: Quest[], settings: boolean): Promise<ReminderSt
       status = 'blocked';
       if (settings && !permission.canAskAgain) await Linking.openSettings();
     } else {
-      let exact = await Notifications.getExactAlarmPermissionsAsync();
+      let exact = await Notifications.getExactAlarmPermissionsAsync().catch(() => ({ granted: false, canAskAgain: false }));
       if (!exact.granted && settings && exact.canAskAgain) exact = await Notifications.requestExactAlarmPermissionsAsync();
-      if (!exact.granted) status = 'approximate';
+      if (!exact.granted) status = exact.canAskAgain ? 'approximate' : 'limited';
+      const now = new Date();
       // Leave headroom for other alarms. Refresh the dated window on every foreground.
       const window = Math.max(1, Math.min(28, Math.floor(320 / active.length)));
-      for (const q of active) requests.push(...await makeRequests(q, now, window));
+      for (const q of active) {
+        for (const request of await makeRequests(q, now, window)) {
+          // Re-schedule previously inexact alarms if Android just granted exact timing.
+          requests.push({ ...request, identifier: request.identifier + (exact.granted ? '-exact' : '-approx') });
+        }
+      }
     }
   }
 
-  const scheduled = await Notifications.getAllScheduledNotificationsAsync();
-  const existing = new Set(scheduled.map(r => r.identifier));
   const wanted = new Set(requests.map(r => r.identifier));
   for (const id of existing) {
-    if (id.startsWith(prefix) && !wanted.has(id)) await Notifications.cancelScheduledNotificationAsync(id);
-  }
-  for (const { request } of await Notifications.getPresentedNotificationsAsync()) {
-    if (request.identifier.startsWith(prefix) &&
-        !quests.some(q => q.reminder_enabled && request.identifier.startsWith(prefix + q.id + '-' + q.revision + '-'))) {
-      await Notifications.dismissNotificationAsync(request.identifier);
-    }
+    if (!wanted.has(id)) await Notifications.cancelScheduledNotificationAsync(id);
   }
   for (const request of requests) {
     if (!existing.has(request.identifier)) await Notifications.scheduleNotificationAsync(request);
