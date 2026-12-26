@@ -65,7 +65,7 @@ export function onDay(day: Date, clock: Date, offset = 0) {
     clock.getHours(), clock.getMinutes());
 }
 
-export function questTiming(quest: Quest, now: Date) {
+export function questTiming(quest: Pick<Quest, 'starts_at' | 'frequency' | 'last_completed_at'>, now: Date) {
   const start = new Date(quest.starts_at);
   const completed = quest.last_completed_at ? new Date(quest.last_completed_at) : null;
   const today = dayStart(now);

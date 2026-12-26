@@ -23,7 +23,18 @@ npx.cmd tsc --noEmit
 npx.cmd expo export --platform android --output-dir .expo/android-check
 ```
 
-Les tests de compte simulent les réponses de Supabase. L’export vérifie la compilation Android. Pour contrôler le parcours réel, tester la connexion, la réouverture de la session et la déconnexion sur téléphone.
+Les tests simulent les réponses de Supabase et les appels au système de notifications. L’export vérifie la compilation Android. Pour contrôler le parcours réel, tester la connexion, la réouverture de la session et la déconnexion sur téléphone.
+
+## Vérifier les quêtes sur Android
+
+1. Utiliser le bouton central pour créer une quête. Choisir une catégorie et, si souhaité, une carte libre. Quand les deux catégories correspondent, les deux champs sont dorés et le récapitulatif indique le bonus.
+2. Choisir la date, l’heure et la fréquence. Autoriser les notifications sur le téléphone. Pour un essai, choisir un horaire dans quelques minutes, puis laisser l’application en arrière-plan.
+3. Toucher le nom de la quête pour modifier ou supprimer son rappel. Vérifier que l’ancien horaire est annulé. Le message de précision apparaît si Android limite les alarmes exactes.
+4. Appuyer sur **Complete**. Une quête rapporte 50 XP et 50 coins avant bonus. Une carte en synergie reçoit aussi 50 XP. Une quête quotidienne redevient disponible à minuit local, une hebdomadaire sept jours après validation. Les récurrences en attente restent modifiables dans **Other quests**.
+
+Les dates sont enregistrées en UTC et affichées à l’heure locale du téléphone. Lorsqu’une répétition native démarrerait trop tôt, l’application programme jusqu’à 28 occurrences datées. Elle actualise cette liste à la réouverture et utilise la répétition native dès que possible.
+
+La migration `supabase/migrations/20261225190013_habit_pull_expo_quests.sql` suppose le schéma historique Habit Pull. Elle a déjà été appliquée sur le projet existant. Les quêtes Expo sont dans `habit_quests`. La copie ponctuelle des anciennes quêtes est indépendante de la migration et aucune donnée personnelle ne figure dans le dépôt. La fonction de validation s’exécute avec des droits élevés pour attribuer les gains en une transaction. Elle vérifie le joueur connecté, la propriété, la révision et la disponibilité de la quête.
 
 ## Retrouver une version
 
@@ -31,6 +42,7 @@ Les tests de compte simulent les réponses de Supabase. L’export vérifie la c
 | --- | --- |
 | `expo-etape-1` | Projet Expo vide |
 | `expo-etape-2` | Inscription, connexion, profil et navigation. Quêtes et boutique en aperçu |
+| `expo-etape-3` | Quêtes, récurrences, rappels locaux Android, synergies et gains |
 
 Pour consulter une ancienne version dans un dossier séparé sans toucher au travail en cours, choisir un nom de dossier libre et le repère souhaité.
 

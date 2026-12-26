@@ -2,11 +2,16 @@ import Feather from '@expo/vector-icons/Feather';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
-import { BackHandler, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Profile } from './account';
 import { color, font } from './theme';
 import { Shop } from './Shop';
+import { QuestEditor } from './QuestEditor';
+import { QuestList, Reward } from './QuestList';
+import { useQuests } from './useQuests';
+import { levelProgress } from './quests';
+import type { Completion } from './questStore';
 
 const tabs = [
   { title: 'Profile', icon: 'user' },
@@ -17,6 +22,8 @@ const tabs = [
 type Page = (typeof tabs)[number]['title'];
 
 type HomeProps = {
+  userId: string;
+  onAward: (result: Completion) => void;
   profile: Profile;
   client: SupabaseClient;
   logout: () => void;
@@ -40,10 +47,8 @@ function Wallet({ profile }: Pick<HomeProps, 'profile'>) {
   );
 }
 
-function Quests({ xp, level }: { xp: number; level: number }) {
-  const floor = ((level - 1) * 10) ** 2;
-  const ceiling = (level * 10) ** 2;
-  const progress = Math.floor(100 * (xp - floor) / (ceiling - floor));
+function Progression({ xp }: { xp: number }) {
+  const { level, percent: progress } = levelProgress(xp);
   return (
     <View style={styles.panel}>
       <View style={styles.row}>
@@ -121,43 +126,13 @@ function Navigation({ page, onChange, onCreate }: {
   );
 }
 
-// The sheet establishes the navigation target. Editing and saving belong to step 3.
-function QuestSheet({ close }: { close: () => void }) {
-  const insets = useSafeAreaInsets();
-  return (
-    <Modal transparent animationType="slide" onRequestClose={close}>
-      <View style={styles.overlay}>
-        <Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} />
-        <ScrollView style={[styles.sheet, { maxHeight: '93%' }]} contentContainerStyle={[styles.sheetBody, { paddingBottom: insets.bottom + 28 }]}
-          bounces={false} showsVerticalScrollIndicator={false}>
-          <View style={styles.row}>
-            <Text accessibilityRole="header" style={styles.heading}>New Quest</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" hitSlop={12} onPress={close}>
-              <Feather name="x" size={24} color={color.muted} />
-            </Pressable>
-          </View>
-          {['Quest name', 'one_time', 'Category', 'Linked Card', 'Start date and time'].map((title, i) => (
-            <View key={title} style={styles.previewField} accessibilityState={{ disabled: true }}>
-              <Text style={styles.value}>{title}</Text>
-              {i > 0 && <Feather name={i === 4 ? 'calendar' : 'chevron-down'} size={18} color={color.muted} />}
-            </View>
-          ))}
-          <View accessibilityRole="button" accessibilityState={{ disabled: true }} style={styles.inactive}>
-            <Text style={styles.label}>Create Quest</Text>
-          </View>
-        </ScrollView>
-      </View>
-    </Modal>
-  );
-}
-
-export function Home({ profile, client, logout, loggingOut, logoutError }: HomeProps) {
+export function Home({ userId, onAward, profile, client, logout, loggingOut, logoutError }: HomeProps) {
   const [page, setPage] = useState<Page>('Quests');
-  const [creating, setCreating] = useState(false);
+  const quests = useQuests(client, userId, onAward);
   const insets = useSafeAreaInsets();
   const xp = Math.max(0, profile.total_xp ?? 0);
-  const level = Math.floor(Math.sqrt(xp) / 10) + 1;
-  const date = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+  const { level } = levelProgress(xp);
+  const date = quests.now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -184,14 +159,16 @@ export function Home({ profile, client, logout, loggingOut, logoutError }: HomeP
           )}
           <Wallet profile={profile} />
         </View>
-        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          {page === 'Quests' && <Quests level={level} xp={xp} />}
+        <ScrollView key={page} contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}
+          refreshControl={page === 'Quests' ? <RefreshControl refreshing={!!quests.quests && quests.loading}
+            onRefresh={quests.refresh} colors={[color.primary]} progressBackgroundColor={color.panel} /> : undefined}>
+          {page === 'Quests' && <><Progression xp={xp} /><QuestList controller={quests} /></>}
           {page === 'Profile' && <PlayerCard profile={profile} client={client} />}
           {page === 'Shop' && <Shop />}
           {page === 'Config' && (
             <View style={styles.panel}>
               <Text style={styles.heading} accessibilityRole="header">Config</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel="Logout" disabled={loggingOut}
+              <Pressable accessibilityRole="button" accessibilityLabel="Logout" disabled={loggingOut || !!quests.busy}
                 style={({ pressed }) => [styles.logout, pressed && styles.pressed]} onPress={logout}>
                 <Feather name="log-out" size={18} color={color.white} />
                 <Text style={styles.label}>{loggingOut ? 'Signing out…' : 'Logout'}</Text>
@@ -201,8 +178,12 @@ export function Home({ profile, client, logout, loggingOut, logoutError }: HomeP
           )}
         </ScrollView>
       </View>
-      <Navigation page={page} onChange={setPage} onCreate={() => setCreating(true)} />
-      {creating && <QuestSheet close={() => setCreating(false)} />}
+      <Navigation page={page} onChange={setPage} onCreate={() => {
+        if (quests.quests) quests.open();
+        else { setPage('Quests'); void quests.refresh(); }
+      }} />
+      {quests.editor && <QuestEditor controller={quests} />}
+      {quests.award && <Reward key={quests.award.id} award={quests.award} />}
     </View>
   );
 }
@@ -251,11 +232,4 @@ const styles = StyleSheet.create({
   diamond: { width: 58, height: 58, borderRadius: 11, backgroundColor: color.gold,
     borderWidth: 1, borderColor: '#FFE7AC', position: 'absolute', transform: [{ rotate: '45deg' }],
     boxShadow: '0px 0px 24px 4px rgba(248, 192, 78, 0.64)' },
-  overlay: { flex: 1, backgroundColor: '#0000009E', justifyContent: 'flex-end' },
-  sheet: { flexGrow: 0, borderTopStartRadius: 25, borderTopEndRadius: 25, backgroundColor: color.panel,
-    borderWidth: 1, borderColor: '#313D50' },
-  sheetBody: { padding: 24, gap: 14 },
-  previewField: { backgroundColor: '#101722', borderRadius: 12, borderWidth: 1, borderColor: '#334053',
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14 },
-  inactive: { alignItems: 'center', backgroundColor: '#24567C', padding: 14, borderRadius: 14, opacity: 0.65 },
 });

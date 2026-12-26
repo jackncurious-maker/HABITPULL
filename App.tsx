@@ -9,6 +9,7 @@ import { loadProfile, type Profile } from './src/account';
 import { AuthScreen } from './src/AuthScreen';
 import { Home } from './src/Home';
 import { supabase } from './src/supabase';
+import { syncReminders } from './src/reminders';
 import { color, font } from './src/theme';
 
 export default function App() {
@@ -40,6 +41,7 @@ function SessionGate({ client }: { client: SupabaseClient }) {
   useEffect(() => {
     const { data: { subscription } } = client.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
+      if (!session) void syncReminders([]);
     });
     const onState = (state: string) => {
       if (state === 'active') void client.auth.startAutoRefresh();
@@ -104,7 +106,8 @@ function Player({ client, user }: { client: SupabaseClient; user: User }) {
   }
   if (!profile) return <Loading />;
   return (
-    <Home profile={profile} client={client} logout={logout}
+    <Home profile={profile} client={client} userId={user.id} logout={logout}
+      onAward={({ total_xp, coins, level }) => setProfile(current => current && { ...current, total_xp, coins, level })}
       loggingOut={loggingOut} logoutError={logoutError} />
   );
 }
